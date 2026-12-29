@@ -1,0 +1,113 @@
+name: Fork release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64
+            runner: ubuntu-24.04
+          - target: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          rust-toolchain: 1.91.1
+          rustup-components: rustfmt
+          target: ${{ matrix.target }}
+          manylinux: 2_28
+          args: --release --out dist --interpreter '3.12 3.13 3.14'
+          container: congyuwang/manylinux_2_28_${{ matrix.target }}:llvm-21.1.5
+        env:
+          LIBCLANG_PATH: /usr/local/lib
+          CC: /usr/local/bin/clang
+          CXX: /usr/local/bin/clang++
+          AR: /usr/local/bin/llvm-ar
+          CFLAGS: "-flto=thin -O3"
+          CXXFLAGS: "-flto=thin -O3"
+          RUSTFLAGS: "-Clinker-plugin-lto -Clinker=/usr/local/bin/clang -Clink-arg=-L/opt/rh/gcc-toolset-14/root/usr/lib/gcc/${{ matrix.target }}-redhat-linux/14/ -Clink-arg=-fuse-ld=/usr/local/bin/ld.lld"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: |
+          pip install rocksdict --no-index --find-links dist --force-reinstall
+          python -m unittest discover -v test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-${{ matrix.target }}
+          path: dist
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install LLVM
+        run: brew install llvm@21 lld
+      - uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build wheels
+        run: |
+          pip install 'maturin>=1.8,<2'
+          eval "$(brew shellenv)"
+          sed -i.bak 's/^#  define _LIBCPP_INTRODUCED_IN_LLVM_21 1$/#  define _LIBCPP_INTRODUCED_IN_LLVM_21 0/' ${HOMEBREW_PREFIX}/opt/llvm@21/include/c++/v1/__configuration/availability.h
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          export LIBCLANG_PATH=${HOMEBREW_PREFIX}/opt/llvm@21/lib
+          export CC=${HOMEBREW_PREFIX}/opt/llvm@21/bin/clang
+          export CXX=${HOMEBREW_PREFIX}/opt/llvm@21/bin/clang++
+          export AR=${HOMEBREW_PREFIX}/opt/llvm@21/bin/llvm-ar
+          export CFLAGS="-flto=thin -O3 -isysroot/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
+          export CXXFLAGS="-flto=thin -O3 -isysroot/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
+          export RUSTFLAGS="-Clinker-plugin-lto -Clinker=$PWD/macos-linker.sh -Clink-arg=-fuse-ld=${HOMEBREW_PREFIX}/opt/lld/bin/ld64.lld"
+          for py in 3.12 3.13 3.14; do
+            maturin build --release --target aarch64-apple-darwin --out dist -i "$py"
+          done
+      - name: Test
+        run: |
+          pip install rocksdict --no-index --find-links dist --force-reinstall
+          python -m unittest discover -v test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-macos-arm64
+          path: dist
+
+  publish:
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+      - name: Attach wheels and checksums to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd dist
+          sha256sum *.whl > SHA256SUMS
+          gh release upload "$TAG" *.whl SHA256SUMS --repo "$GITHUB_REPOSITORY"

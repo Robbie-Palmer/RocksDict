@@ -66,7 +66,7 @@ jobs:
         run: brew install llvm@21 lld
       - uses: dtolnay/rust-toolchain@1.91.1
         with:
-          targets: aarch64-apple-darwin
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - name: Build wheels
         run: |
           pip install 'maturin>=1.8,<2'
@@ -81,7 +81,7 @@ jobs:
           export CXXFLAGS="-flto=thin -O3 -isysroot/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
           export RUSTFLAGS="-Clinker-plugin-lto -Clinker=$PWD/macos-linker.sh -Clink-arg=-fuse-ld=${HOMEBREW_PREFIX}/opt/lld/bin/ld64.lld"
           for py in 3.12 3.13 3.14; do
-            maturin build --release --target aarch64-apple-darwin --out dist -i "$py"
+            maturin build --release --target universal2-apple-darwin --out dist -i "$py"
           done
       - name: Test
         run: |
@@ -89,7 +89,7 @@ jobs:
           python -m unittest discover -v test
       - uses: actions/upload-artifact@v4
         with:
-          name: wheels-macos-arm64
+          name: wheels-macos-universal2
           path: dist
 
   publish:

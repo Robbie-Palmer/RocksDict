@@ -1,8 +1,8 @@
 name: Fork release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -23,6 +23,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Check the tag matches the package version
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)"
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
@@ -103,11 +105,12 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - name: Attach wheels and checksums to the release
+      - name: Publish the release with its wheels and checksums
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
         run: |
           cd dist
           sha256sum *.whl > SHA256SUMS
-          gh release upload "$TAG" *.whl SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          gh release create "$GITHUB_REF_NAME" *.whl SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "${GITHUB_REF_NAME#v}" \
+            --notes "rocksdict 0.3.29 with one change: writes release the GIL while RocksDB delays or stops them (put, put_entity, delete, write, delete_range), proposed upstream as rocksdict/RocksDict#200. Wheels for CPython 3.12-3.14 on manylinux_2_28 x86_64 and aarch64 and macOS universal2, with SHA256SUMS. Not published to PyPI."
